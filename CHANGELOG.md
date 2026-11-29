@@ -1,5 +1,34 @@
 # Changelog
 
+<details open>
+<summary><h2>[1.5.2] - 2026-11-29</h2></summary>
+
+### Changed & Optimized
+
+- **Single-Source Content Script Pipeline**: Reorganized `content/*.js` into a strictly acyclic 9-module DAG (`content/url-utils.js` split, `content/loader.js` removed) compiled deterministically into `content/bundle.js` via `scripts/build.js` (`--check` drift verification + `vm.Script` syntax check).
+- **Recycled-Element-Safe Video ID Caching**: Added `WeakMap<HTMLVideoElement, { id, src }>` caching in `content/extractor.js` for authoritative IDs only (invalidated on `currentSrc || src` change; decoy `data-e2e-vid` attributes never cached), plus a safe `trackVideo()` short-circuit and single-pass circular-safe `safeStringify()`.
+- **Event-Driven Popup Sync & Multi-Tab Isolation**: Removed 800ms polling in `popup.js`, broadcast recording transitions from `content/recorder.js`, and isolated `videoStatusChanged` and `activeVideoState` updates to the active Douyin tab.
+
+### Fixed & Hardened
+
+- **Popup Section Divider Visibility**: Changed `.section-heading-rule` height from `0.6px` to `1px` in `popup.html` so horizontal lines next to `controls & preferences` and `Important Information` render reliably on 1x DPI displays.
+- **SSR Priority & AMO Compliance**: Prioritized ID-matched SSR extraction over blind `capturedUrls` fallback, replaced `innerHTML = ""` with `replaceChildren()` in `updateAwemeIdAnimated()`, and reset blob fallback state on video switches and viewport exits.
+- **Download & Recorder Hardening**: Removed broken `fetchAwemeDetail()` / Round 2 `originalFetch` paths and Tampermonkey `GM_*` shims, added download re-entrancy guard, deferred `URL.revokeObjectURL()` by 5000ms in `recorder.js`, and escaped `</` in `openDownloadTab()`.
+- **Background & Manifest Hygiene**: Removed unused download handlers from `background.js`, dropped unused `"downloads"` permission, narrowed `web_accessible_resources.resources` to `["icons/*", "assets/*"]`, and added `"*://douyin.com/*"` for local font loading.
+
+</details>
+
+<details>
+<summary><h2>[1.5.1] - 2026-10-16</h2></summary>
+
+### Added
+
+- Redesigned popup dashboard with dark theme, local Poppins typography, live stats, and animated action buttons.
+- Live scroll synchronization via `videoStatusChanged` and `activeVideoState` storage hydration, plus rescan arc spin feedback.
+- Right-to-left backspace and typewriter ID animation in the in-page floating panel.
+
+</details>
+
 <details>
 <summary><h2>[1.4.0] - 2026-09-29</h2></summary>
 

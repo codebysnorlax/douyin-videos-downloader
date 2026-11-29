@@ -36,6 +36,16 @@ https://addons.mozilla.org/en-US/firefox/addon/douyin-videos-downloader/
 - Some downloads may require a browser refresh or a different video page.
 - The extension uses browser permissions for downloads and tab access.
 
+## Development & Build
+
+Content scripts in `content/*.js` are compiled into `content/bundle.js` using Node.js (no third-party dependencies required):
+
+```bash
+node scripts/build.js          # Rebuild content/bundle.js
+node scripts/build.js --check  # Verify bundle is up to date and compiles cleanly
+node tests/unit_tests.js       # Run automated Node unit tests
+```
+
 ## License
 
 This project is licensed under the MIT License.

@@ -1,17 +1,15 @@
 /**
- * popup.js — Extension popup controls, live status sync, and download stats.
+ * popup.js — Extension popup controls, event-driven live status sync, and download stats.
  */
 
 document.addEventListener('DOMContentLoaded', () => {
     // ── Inject version dynamically from manifest (single source of truth) ───
-    const badgeVer  = document.getElementById('badge-ver');
-    const footerVer = document.getElementById('footer-ver');
+    const badgeVer = document.getElementById('badge-ver');
 
     function applyVersion(ver) {
         if (!ver) return;
         const verStr = ver.startsWith('v') ? ver : `v${ver}`;
         if (badgeVer) badgeVer.textContent = verStr;
-        if (footerVer) footerVer.textContent = verStr;
     }
 
     if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.getManifest === 'function') {
@@ -25,8 +23,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     } else {
         fetch('manifest.json')
-            .then(res => res.json())
-            .then(manifest => {
+            .then((res) => res.json())
+            .then((manifest) => {
                 if (manifest && manifest.version) {
                     applyVersion(manifest.version);
                 }
@@ -40,19 +38,21 @@ document.addEventListener('DOMContentLoaded', () => {
             ? window.parent.chrome
             : (typeof chrome !== 'undefined' ? chrome : null));
 
-    const togglePanel     = document.getElementById('toggle-panel');
-    const toggleAutocopy  = document.getElementById('toggle-autocopy');
-    const btnDownload     = document.getElementById('btn-download');
-    const btnRecord       = document.getElementById('btn-record');
-    const btnRescan       = document.getElementById('btn-rescan');
-    const statusDot       = document.getElementById('status-dot');
-    const statusText      = document.getElementById('status-text');
-    const statusDetail    = document.getElementById('status-detail');
-    const statDownloads   = document.getElementById('stat-downloads');
-    const statToday       = document.getElementById('stat-today');
+    const togglePanel = document.getElementById('toggle-panel');
+    const toggleAutocopy = document.getElementById('toggle-autocopy');
+    const btnDownload = document.getElementById('btn-download');
+    const btnRecord = document.getElementById('btn-record');
+    const btnRescan = document.getElementById('btn-rescan');
+    const statusText = document.getElementById('status-text');
+    const statusDetail = document.getElementById('status-detail');
+    const statDownloads = document.getElementById('stat-downloads');
+    const statToday = document.getElementById('stat-today');
     const urlRedirectLink = document.getElementById('url-redirect-link');
 
-    // ── Load saved preferences & live download stats ─────────────────────────
+    let activeTabId = null;
+    let activeTabIsDouyin = false;
+
+    // ── Load saved preferences & live download stats ────────────────────────
     function updateStats() {
         if (!ext || !ext.storage || !ext.storage.local) return;
         const todayKey = new Date().toISOString().slice(0, 10);
@@ -74,24 +74,27 @@ document.addEventListener('DOMContentLoaded', () => {
 
     updateStats();
 
-    // Panel toggle defaults to ON (panel always auto-appears on page load).
     if (togglePanel) togglePanel.checked = true;
 
-    // Listen for live updates to storage (e.g. download count or active video state)
+    // Listen for live updates to storage (isolated to active Douyin tab)
     if (ext && ext.storage && ext.storage.onChanged) {
         ext.storage.onChanged.addListener((changes, area) => {
             if (area === 'local') {
                 if (changes.downloadCount || changes.todayDownloads) {
                     updateStats();
                 }
-                if (changes.activeVideoState && changes.activeVideoState.newValue) {
+                if (
+                    activeTabIsDouyin &&
+                    changes.activeVideoState &&
+                    changes.activeVideoState.newValue
+                ) {
                     applyStatus(changes.activeVideoState.newValue);
                 }
             }
         });
     }
 
-    // ── Helper: Format long URLs to show from the end ─────────────────────────
+    // ── Helper: Format long URLs to show from the end ────────────────────────
     function formatUrlFromEnd(url, maxChars = 52) {
         if (!url || typeof url !== 'string') return '';
         if (url.length <= maxChars) return url;
@@ -102,8 +105,9 @@ document.addEventListener('DOMContentLoaded', () => {
         statusDetail.style.cursor = 'pointer';
         statusDetail.addEventListener('click', () => {
             const fullUrl = statusDetail.getAttribute('data-full-url') || (urlRedirectLink ? urlRedirectLink.href : '');
-            if (fullUrl && fullUrl.startsWith('http')) {
-                chrome.tabs.create({ url: fullUrl });
+            const tabsApi = (ext || (typeof chrome !== 'undefined' ? chrome : null))?.tabs;
+            if (fullUrl && fullUrl.startsWith('http') && tabsApi && tabsApi.create) {
+                tabsApi.create({ url: fullUrl });
             }
         });
     }
@@ -116,7 +120,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const rescanArcGroup = btnRescan ? btnRescan.querySelector('.rescan-arc-group') : null;
         if (!rescanArcGroup) return;
         rescanArcGroup.classList.remove('spinning');
-        void rescanArcGroup.offsetWidth; // Force CSS reflow to restart clean cycle
+        void rescanArcGroup.offsetWidth;
         rescanArcGroup.classList.add('spinning');
         if (rescanPulseTimer) clearTimeout(rescanPulseTimer);
         rescanPulseTimer = setTimeout(() => {
@@ -124,11 +128,10 @@ document.addEventListener('DOMContentLoaded', () => {
         }, duration);
     }
 
-    // ── Unified Status Renderer ───────────────────────────────────────────────
+    // ── Unified Status Renderer ──────────────────────────────────────────────
     function applyStatus(status) {
         if (!status) return;
 
-        // Animate rescan SVG whenever URL changes to signal it's updated and ready
         if (status.url && status.url !== lastRenderedUrl) {
             lastRenderedUrl = status.url;
             triggerRescanAnimation(600);
@@ -137,7 +140,6 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         if (status.hasVideo) {
-            if (statusDot) statusDot.className = 'dot active';
             if (statusText) statusText.textContent = 'Url Found';
             if (statusDetail) {
                 const rawUrl = status.url || (status.awemeId ? `ID: ${status.awemeId}` : 'Video element found in viewport.');
@@ -170,7 +172,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 recordLbl.textContent = status.isRecording ? 'Stop Record' : 'Record';
             }
         } else {
-            if (statusDot) statusDot.className = 'dot warning';
             if (statusText) statusText.textContent = 'Url Found';
             if (statusDetail && statusDetail.textContent !== 'Scroll through videos on Douyin to detect.') {
                 statusDetail.textContent = 'Scroll through videos on Douyin to detect.';
@@ -186,16 +187,21 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    // ── Sync live status with active Douyin tab ───────────────────────────────
+    // ── Sync live status with active Douyin tab ──────────────────────────────
     function syncStatus() {
         if (!ext || !ext.tabs || !ext.tabs.query) return;
         ext.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-            const activeTab = tabs[0];
-            const isDouyin = activeTab && activeTab.url && activeTab.url.includes('douyin.com');
+            const activeTab = tabs && tabs[0];
+            activeTabId = activeTab ? activeTab.id : null;
+            const isDouyin = !!(activeTab && activeTab.url && activeTab.url.includes('douyin.com'));
+            activeTabIsDouyin = isDouyin;
+
             if (!isDouyin) {
-                if (statusDot) statusDot.className = 'dot';
                 if (statusText) statusText.textContent = 'Not on Douyin';
-                if (statusDetail) statusDetail.textContent = 'Open Douyin to download videos.';
+                if (statusDetail) {
+                    statusDetail.textContent = 'Open Douyin to download videos.';
+                    statusDetail.removeAttribute('data-full-url');
+                }
                 if (urlRedirectLink) {
                     urlRedirectLink.removeAttribute('href');
                     urlRedirectLink.style.pointerEvents = 'none';
@@ -206,10 +212,20 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
 
-            // Tab is on Douyin — query content script status
+            if (ext.storage && ext.storage.local) {
+                ext.storage.local.get(['activeVideoState'], (result) => {
+                    if (
+                        activeTabIsDouyin &&
+                        result.activeVideoState &&
+                        (Date.now() - (result.activeVideoState.timestamp || 0) < 120000)
+                    ) {
+                        applyStatus(result.activeVideoState);
+                    }
+                });
+            }
+
             ext.tabs.sendMessage(activeTab.id, { action: 'getStatus' }, (response) => {
                 if ((ext.runtime && ext.runtime.lastError) || !response) {
-                    if (statusDot) statusDot.className = 'dot warning';
                     if (statusText) statusText.textContent = 'Url Found';
                     if (statusDetail) statusDetail.textContent = 'Waiting for video playback...';
                     if (btnDownload) btnDownload.disabled = true;
@@ -221,32 +237,26 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // Instant local cache hydration on popup open (0ms latency)
-    if (ext && ext.storage && ext.storage.local) {
-        ext.storage.local.get(['activeVideoState'], (result) => {
-            if (result.activeVideoState && (Date.now() - (result.activeVideoState.timestamp || 0) < 120000)) {
-                applyStatus(result.activeVideoState);
-            }
-        });
-    }
-
-    // Initial tab query
+    // Initial tab query (hydrates cache when active tab is Douyin)
     syncStatus();
 
-    // Listen for real-time broadcasts pushed by the content script on scroll / detection
+    // Listen for real-time broadcasts pushed by the active Douyin tab
     if (ext && ext.runtime && ext.runtime.onMessage) {
-        ext.runtime.onMessage.addListener((message) => {
-            if (message && message.action === 'videoStatusChanged') {
+        ext.runtime.onMessage.addListener((message, sender) => {
+            if (
+                message &&
+                message.action === 'videoStatusChanged' &&
+                activeTabIsDouyin &&
+                sender &&
+                sender.tab &&
+                sender.tab.id === activeTabId
+            ) {
                 applyStatus(message);
             }
         });
     }
 
-    // Optimized fallback poll while popup is open (stops automatically when popup closes)
-    const liveSyncInterval = setInterval(syncStatus, 800);
-    window.addEventListener('unload', () => clearInterval(liveSyncInterval));
-
-    // ── Event Listeners: Preferences ──────────────────────────────────────────
+    // ── Event Listeners: Preferences ─────────────────────────────────────────
     if (togglePanel) {
         togglePanel.addEventListener('change', () => {
             const enabled = togglePanel.checked;
@@ -263,12 +273,10 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // ── Event Listeners: Quick Actions ────────────────────────────────────────
+    // ── Event Listeners: Quick Actions ───────────────────────────────────────
     if (btnDownload) {
         btnDownload.addEventListener('click', () => {
-            sendToActiveDouyinTab({ action: 'download' }, () => {
-                updateStats();
-            });
+            sendToActiveDouyinTab({ action: 'download' });
             const dlLbl = btnDownload.querySelector('.btn-lbl');
             if (dlLbl) {
                 const originalText = dlLbl.textContent;
@@ -285,15 +293,12 @@ document.addEventListener('DOMContentLoaded', () => {
     if (btnRecord) {
         btnRecord.addEventListener('click', () => {
             sendToActiveDouyinTab({ action: 'capture' });
-            setTimeout(syncStatus, 300);
         });
     }
 
     if (btnRescan) {
         btnRescan.addEventListener('click', () => {
             triggerRescanAnimation(600);
-
-            // Trigger rescan and apply immediate response without artificial lag
             sendToActiveDouyinTab({ action: 'rescan' }, (response) => {
                 if (response) {
                     applyStatus(response);
@@ -304,11 +309,11 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // ── Helper: Send message to active Douyin tab ─────────────────────────────
+    // ── Helper: Send message to active Douyin tab ────────────────────────────
     function sendToActiveDouyinTab(message, callback) {
         if (!ext || !ext.tabs || !ext.tabs.query) return;
         ext.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-            const activeTab = tabs[0];
+            const activeTab = tabs && tabs[0];
             if (activeTab && activeTab.id) {
                 ext.tabs.sendMessage(activeTab.id, message, (response) => {
                     if (callback) callback(response);

@@ -1,75 +1,86 @@
 /**
  * content/ui.js — Panel DOM creation, drag, URL-copy, mode toggling, and UI state updates.
  *
- * Responsibilities:
- *   - Build the floating download panel HTML (class-based, no inline styles).
- *   - Wire the close button, minimize/expand toggle button, and URL-copy click handler.
- *   - Implement drag-to-reposition behaviour for both Expanded and Compact modes.
- *   - Export updateUI(), resetDownloadBtn(), setUiMode(), and toggleUiMode().
- *
  * All visual styles live exclusively in content/panel.css.
  */
 
 import { state } from './state.js';
 
-// ── SVG Icon Constants ─────────────────────────────────────────────────────────
+// ── SVG icon builders (createElementNS — no innerHTML, AMO-safe) ──────────────
 
-export const SVG_MINIMIZE = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4v4H4M16 4v4h4M8 20v-4H4M16 20v-4h4"></path></svg>`;
+const SVG_NS = 'http://www.w3.org/2000/svg';
 
-export const SVG_EXPAND = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V4h4M16 4h4v4M4 16v4h4M20 16v4h-4"></path></svg>`;
-
-export const SVG_CLOSE = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`;
-
-export const SVG_DOWNLOAD = `<svg class="dl-compact-icon" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#7B73B9" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>`;
-
-// ── Safe SVG helper ────────────────────────────────────────────────────────────
-// Parses a compile-time constant SVG string with DOMParser and returns the
-// SVGElement. Used instead of innerHTML to satisfy AMO's no-innerHTML policy.
-// No user data is ever passed here — all callers use the SVG_* constants above.
-function parseSvg(svgString) {
-    const doc = new DOMParser().parseFromString(svgString, 'image/svg+xml');
-    if (doc.querySelector('parsererror')) return null;
-    return document.importNode(doc.documentElement, true);
+function _svgEl(tag, attrs) {
+    const el = document.createElementNS(SVG_NS, tag);
+    for (const k in attrs) el.setAttribute(k, attrs[k]);
+    return el;
 }
 
-// Replaces all children of `el` with the parsed SVG node.
-function setIcon(el, svgString) {
-    const node = parseSvg(svgString);
-    if (node) el.replaceChildren(node);
+function _baseSvg(w, h, stroke, sw) {
+    return _svgEl('svg', {
+        width: w,
+        height: h,
+        viewBox: '0 0 24 24',
+        fill: 'none',
+        stroke,
+        'stroke-width': sw,
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+    });
 }
 
+function makeIconMinimize() {
+    const svg = _baseSvg('14', '14', 'currentColor', '2.2');
+    svg.appendChild(_svgEl('path', { d: 'M8 4v4H4M16 4v4h4M8 20v-4H4M16 20v-4h4' }));
+    return svg;
+}
 
-// ── DOM element references ─────────────────────────────────────────────────────
-// Populated by createPanel() below. Other modules import this object.
+function makeIconExpand() {
+    const svg = _baseSvg('14', '14', 'currentColor', '2.2');
+    svg.appendChild(_svgEl('path', { d: 'M4 8V4h4M16 4h4v4M4 16v4h4M20 16v4h-4' }));
+    return svg;
+}
+
+function makeIconClose() {
+    const svg = _baseSvg('13', '13', 'currentColor', '2.2');
+    svg.appendChild(_svgEl('line', { x1: '18', y1: '6', x2: '6', y2: '18' }));
+    svg.appendChild(_svgEl('line', { x1: '6', y1: '6', x2: '18', y2: '18' }));
+    return svg;
+}
+
+function makeIconDownload() {
+    const svg = _baseSvg('28', '28', '#7B73B9', '2.5');
+    svg.setAttribute('class', 'dl-compact-icon');
+    svg.appendChild(_svgEl('path', { d: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4' }));
+    svg.appendChild(_svgEl('polyline', { points: '7 10 12 15 17 10' }));
+    svg.appendChild(_svgEl('line', { x1: '12', y1: '15', x2: '12', y2: '3' }));
+    return svg;
+}
+
+function setIcon(el, iconFn) {
+    el.replaceChildren(iconFn());
+}
+
+// ── DOM element references ────────────────────────────────────────────────────
 
 export const refs = {
-    /** <div id="dl-status"> — status text */
     statusEl: null,
-    /** <div id="dl-url-display"> — detected/copied URL */
     urlDisplay: null,
-    /** <button id="dl-btn-download"> — main download button in expanded mode */
     downloadBtn: null,
-    /** <button id="dl-compact-btn"> — circular download button in compact mode */
     compactBtn: null,
-    /** <button id="dl-btn-capture"> */
     captureBtn: null,
-    /** <button id="dl-btn-close"> */
     closeBtn: null,
-    /** <button id="dl-btn-toggle"> — top-left minimize/expand toggle button */
     toggleBtn: null,
-    /** <div id="dl-aweme-id"> — monospace video-ID label */
     awemeIdEl: null,
-    /** <div id="dl-panel"> — the draggable panel container */
     panel: null,
-    /** <div id="douyin-dl-ui"> — outermost wrapper */
     ui: null,
-    /** <div id="dl-title"> — panel title element */
     titleEl: null,
 };
 
 let lastAutoCopiedUrl = null;
 let isCopyingFeedback = false;
-let lastFlashedUrl    = null;
+let lastFlashedUrl = null;
+let dragAbortController = null;
 
 function _flashTitle() {
     if (!refs.titleEl) return;
@@ -81,7 +92,7 @@ function _flashTitle() {
     }, { once: true });
 }
 
-// ── Mode Toggling & Positioning ────────────────────────────────────────────────
+// ── Mode Toggling & Positioning ───────────────────────────────────────────────
 
 export function toggleUiMode() {
     const nextMode = state.uiMode === 'compact' ? 'expanded' : 'compact';
@@ -89,14 +100,9 @@ export function toggleUiMode() {
 }
 
 export function setUiMode(mode) {
-    console.log('[Douyin Downloader] setUiMode called with mode:', mode);
     state.uiMode = mode;
-    if (!refs.panel) {
-        console.warn('[Douyin Downloader] setUiMode called but refs.panel is null!');
-        return;
-    }
+    if (!refs.panel) return;
 
-    // Trigger panel morphing aura pulse animation
     refs.panel.classList.remove('dl-morphing');
     void refs.panel.offsetWidth;
     refs.panel.classList.add('dl-morphing');
@@ -108,36 +114,34 @@ export function setUiMode(mode) {
     refs.panel.classList.toggle('dl-compact', isCompact);
 
     if (refs.toggleBtn) {
-        setIcon(refs.toggleBtn, isCompact ? SVG_EXPAND : SVG_MINIMIZE);
+        setIcon(refs.toggleBtn, isCompact ? makeIconExpand : makeIconMinimize);
         refs.toggleBtn.title = isCompact ? 'Expand Panel' : 'Compact Panel';
     }
 
     const toggleCompactBtn = document.getElementById('dl-btn-toggle-compact');
     if (toggleCompactBtn) {
-        setIcon(toggleCompactBtn, SVG_EXPAND);
+        setIcon(toggleCompactBtn, makeIconExpand);
         toggleCompactBtn.title = 'Expand Panel';
     }
 
-    // Only recalculate absolute left/top if panel was explicitly dragged by user
     if (refs.panel.classList.contains('has-been-dragged')) {
         const rect = refs.panel.getBoundingClientRect();
         requestAnimationFrame(() => {
             if (!refs.panel) return;
-            const pWidth  = refs.panel.offsetWidth;
+            const pWidth = refs.panel.offsetWidth;
             const pHeight = refs.panel.offsetHeight;
             let left = parseFloat(refs.panel.style.left) || rect.left;
-            let top  = parseFloat(refs.panel.style.top)  || rect.top;
+            let top = parseFloat(refs.panel.style.top) || rect.top;
 
-            left = Math.max(8, Math.min(left, window.innerWidth  - pWidth  - 8));
-            top  = Math.max(8, Math.min(top,  window.innerHeight - pHeight - 8));
+            left = Math.max(8, Math.min(left, window.innerWidth - pWidth - 8));
+            top = Math.max(8, Math.min(top, window.innerHeight - pHeight - 8));
 
-            refs.panel.style.left  = left + 'px';
-            refs.panel.style.top   = top  + 'px';
+            refs.panel.style.left = left + 'px';
+            refs.panel.style.top = top + 'px';
             refs.panel.style.right = 'auto';
         });
     }
 
-    // Keep all button states and animations synchronized
     updateUI();
 
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
@@ -145,36 +149,35 @@ export function setUiMode(mode) {
     }
 }
 
-// ── Panel creation ─────────────────────────────────────────────────────────────
+// ── Panel creation ────────────────────────────────────────────────────────────
+
+function _btn(id, cls, title, iconFn) {
+    const b = document.createElement('button');
+    b.id = id;
+    b.className = cls;
+    b.title = title;
+    if (iconFn) b.appendChild(iconFn());
+    return b;
+}
 
 export function createPanel() {
-    console.log('[Douyin Downloader] createPanel() executing...');
+    if (dragAbortController) {
+        dragAbortController.abort();
+        dragAbortController = null;
+    }
+
     const ui = document.createElement('div');
     ui.id = 'douyin-dl-ui';
 
-    // ── Build panel DOM using safe createElement (no innerHTML) ──────────────
     const panel = document.createElement('div');
     panel.id = 'dl-panel';
 
-    // Toggle (minimize/expand) button
-    const btnToggle = document.createElement('button');
-    btnToggle.id = 'dl-btn-toggle';
-    btnToggle.className = 'dl-btn-icon dl-btn-toggle';
-    btnToggle.title = 'Compact Panel';
-    btnToggle.appendChild(parseSvg(SVG_MINIMIZE));
-    panel.appendChild(btnToggle);
-
-    // Close button
-    const btnClose = document.createElement('button');
-    btnClose.id = 'dl-btn-close';
-    btnClose.className = 'dl-btn-icon dl-btn-close';
-    btnClose.title = 'Close Panel';
-    btnClose.appendChild(parseSvg(SVG_CLOSE));
-    panel.appendChild(btnClose);
+    panel.appendChild(_btn('dl-btn-toggle', 'dl-btn-icon dl-btn-toggle', 'Compact Panel', makeIconMinimize));
+    panel.appendChild(_btn('dl-btn-close', 'dl-btn-icon dl-btn-close', 'Close Panel', makeIconClose));
 
     // Expanded content
-    const expandedContent = document.createElement('div');
-    expandedContent.className = 'dl-expanded-content';
+    const expanded = document.createElement('div');
+    expanded.className = 'dl-expanded-content';
 
     const header = document.createElement('div');
     header.className = 'dl-header';
@@ -187,19 +190,24 @@ export function createPanel() {
 
     const statusRow = document.createElement('div');
     statusRow.className = 'dl-status-row';
+
     const statusEl = document.createElement('div');
     statusEl.id = 'dl-status';
     statusEl.className = 'dl-status scanning';
     statusEl.textContent = 'Scanning for videos...';
+
     const awemeIdEl = document.createElement('div');
     awemeIdEl.id = 'dl-aweme-id';
     awemeIdEl.className = 'dl-aweme-id';
+
     const awemeLabel = document.createElement('span');
     awemeLabel.className = 'dl-aweme-label';
     awemeLabel.textContent = 'ID:\u00A0';
     awemeLabel.style.display = 'none';
+
     const awemeVal = document.createElement('span');
     awemeVal.className = 'dl-aweme-val';
+
     awemeIdEl.appendChild(awemeLabel);
     awemeIdEl.appendChild(awemeVal);
     statusRow.appendChild(statusEl);
@@ -212,85 +220,87 @@ export function createPanel() {
     urlDisplay.textContent = 'No video detected';
     header.appendChild(urlDisplay);
 
-    expandedContent.appendChild(header);
+    expanded.appendChild(header);
 
     const btnRow = document.createElement('div');
     btnRow.className = 'dl-btn-row';
+
     const captureBtn = document.createElement('button');
     captureBtn.id = 'dl-btn-capture';
     captureBtn.className = 'dl-btn dl-btn-record';
     captureBtn.textContent = 'Record current video';
+
     const downloadBtn = document.createElement('button');
     downloadBtn.id = 'dl-btn-download';
     downloadBtn.className = 'dl-btn dl-btn-download';
+
     const btnText = document.createElement('span');
     btnText.id = 'dl-btn-text';
     btnText.textContent = 'Download this video';
     downloadBtn.appendChild(btnText);
+
     btnRow.appendChild(captureBtn);
     btnRow.appendChild(downloadBtn);
-    expandedContent.appendChild(btnRow);
-    panel.appendChild(expandedContent);
+    expanded.appendChild(btnRow);
+    panel.appendChild(expanded);
 
     // Compact content
-    const compactContent = document.createElement('div');
-    compactContent.className = 'dl-compact-content';
+    const compact = document.createElement('div');
+    compact.className = 'dl-compact-content';
 
-    const compactTopBar = document.createElement('div');
-    compactTopBar.className = 'dl-compact-top-bar';
-    const btnToggleCompact = document.createElement('button');
-    btnToggleCompact.id = 'dl-btn-toggle-compact';
-    btnToggleCompact.className = 'dl-btn-icon dl-btn-toggle-compact';
-    btnToggleCompact.title = 'Expand Panel';
-    btnToggleCompact.appendChild(parseSvg(SVG_EXPAND));
-    const btnCloseCompact = document.createElement('button');
-    btnCloseCompact.id = 'dl-btn-close-compact';
-    btnCloseCompact.className = 'dl-btn-icon dl-btn-close-compact';
-    btnCloseCompact.title = 'Close Panel';
-    btnCloseCompact.appendChild(parseSvg(SVG_CLOSE));
-    compactTopBar.appendChild(btnToggleCompact);
-    compactTopBar.appendChild(btnCloseCompact);
-    compactContent.appendChild(compactTopBar);
+    const topBar = document.createElement('div');
+    topBar.className = 'dl-compact-top-bar';
+    topBar.appendChild(_btn('dl-btn-toggle-compact', 'dl-btn-icon dl-btn-toggle-compact', 'Expand Panel', makeIconExpand));
+    topBar.appendChild(_btn('dl-btn-close-compact', 'dl-btn-icon dl-btn-close-compact', 'Close Panel', makeIconClose));
+    compact.appendChild(topBar);
 
     const compactBtn = document.createElement('button');
     compactBtn.id = 'dl-compact-btn';
     compactBtn.className = 'dl-compact-btn';
     compactBtn.title = 'Download this video';
-    compactBtn.appendChild(parseSvg(SVG_DOWNLOAD));
-    const compactSpinner = document.createElement('div');
-    compactSpinner.className = 'dl-compact-spinner';
-    compactSpinner.id = 'dl-compact-spinner';
-    compactBtn.appendChild(compactSpinner);
-    compactContent.appendChild(compactBtn);
-    panel.appendChild(compactContent);
+    compactBtn.appendChild(makeIconDownload());
+
+    const spinner = document.createElement('div');
+    spinner.className = 'dl-compact-spinner';
+    spinner.id = 'dl-compact-spinner';
+    compactBtn.appendChild(spinner);
+
+    compact.appendChild(compactBtn);
+    panel.appendChild(compact);
 
     ui.appendChild(panel);
 
-    document.body.appendChild(ui);
-    console.log('[Douyin Downloader] Injected #douyin-dl-ui into document.body');
+    const targetContainer = document.body || document.documentElement;
+    if (targetContainer) {
+        targetContainer.appendChild(ui);
+    } else {
+        document.addEventListener('DOMContentLoaded', () => {
+            (document.body || document.documentElement).appendChild(ui);
+        });
+    }
 
-    refs.ui          = ui;
-    refs.panel       = document.getElementById('dl-panel');
-    refs.titleEl     = document.getElementById('dl-title');
-    refs.statusEl    = document.getElementById('dl-status');
-    refs.urlDisplay  = document.getElementById('dl-url-display');
-    refs.downloadBtn = document.getElementById('dl-btn-download');
-    refs.compactBtn  = document.getElementById('dl-compact-btn');
-    refs.captureBtn  = document.getElementById('dl-btn-capture');
-    refs.closeBtn    = document.getElementById('dl-btn-close');
-    refs.toggleBtn   = document.getElementById('dl-btn-toggle');
-    refs.awemeIdEl   = document.getElementById('dl-aweme-id');
+    refs.ui = ui;
+    refs.panel = panel;
+    refs.titleEl = titleEl;
+    refs.statusEl = statusEl;
+    refs.urlDisplay = urlDisplay;
+    refs.downloadBtn = downloadBtn;
+    refs.compactBtn = compactBtn;
+    refs.captureBtn = captureBtn;
+    refs.closeBtn = panel.querySelector('#dl-btn-close');
+    refs.toggleBtn = panel.querySelector('#dl-btn-toggle');
+    refs.awemeIdEl = awemeIdEl;
 
     const handleClose = () => {
         if (refs.panel) refs.panel.style.display = 'none';
     };
 
     refs.closeBtn.onclick = handleClose;
-    const closeCompactBtn = document.getElementById('dl-btn-close-compact');
+    const closeCompactBtn = panel.querySelector('#dl-btn-close-compact');
     if (closeCompactBtn) closeCompactBtn.onclick = handleClose;
 
     refs.toggleBtn.onclick = toggleUiMode;
-    const toggleCompactBtn = document.getElementById('dl-btn-toggle-compact');
+    const toggleCompactBtn = panel.querySelector('#dl-btn-toggle-compact');
     if (toggleCompactBtn) toggleCompactBtn.onclick = toggleUiMode;
 
     refs.urlDisplay.onclick = () => {
@@ -333,16 +343,22 @@ function _copyFallback(text) {
         textarea.select();
         document.execCommand('copy');
         document.body.removeChild(textarea);
-    } catch (e) {}
+    } catch (e) { /* ignore */ }
 }
 
-// ── Drag behavior with movement threshold ──────────────────────────────────────
+// ── Drag behavior with AbortController cleanup ────────────────────────────────
 
 function _setupDrag(panelEl) {
-    let isDragging  = false;
+    if (dragAbortController) {
+        dragAbortController.abort();
+    }
+    dragAbortController = new AbortController();
+    const { signal } = dragAbortController;
+
+    let isDragging = false;
     let isMouseDown = false;
-    let dragStartX  = 0;
-    let dragStartY  = 0;
+    let dragStartX = 0;
+    let dragStartY = 0;
     let dragOffsetX = 0;
     let dragOffsetY = 0;
 
@@ -350,10 +366,10 @@ function _setupDrag(panelEl) {
         if (target.closest('button') || target.id === 'dl-url-display') return;
 
         isMouseDown = true;
-        dragStartX  = clientX;
-        dragStartY  = clientY;
+        dragStartX = clientX;
+        dragStartY = clientY;
 
-        const rect  = panelEl.getBoundingClientRect();
+        const rect = panelEl.getBoundingClientRect();
         dragOffsetX = clientX - rect.left;
         dragOffsetY = clientY - rect.top;
     }
@@ -368,8 +384,8 @@ function _setupDrag(panelEl) {
             isDragging = true;
             panelEl.classList.add('has-been-dragged');
             const rect = panelEl.getBoundingClientRect();
-            panelEl.style.left  = rect.left + 'px';
-            panelEl.style.top   = rect.top  + 'px';
+            panelEl.style.left = rect.left + 'px';
+            panelEl.style.top = rect.top + 'px';
             panelEl.style.right = 'auto';
             panelEl.classList.add('dragging');
         }
@@ -377,10 +393,10 @@ function _setupDrag(panelEl) {
         if (isDragging) {
             let newX = clientX - dragOffsetX;
             let newY = clientY - dragOffsetY;
-            newX = Math.max(0, Math.min(newX, window.innerWidth  - panelEl.offsetWidth));
+            newX = Math.max(0, Math.min(newX, window.innerWidth - panelEl.offsetWidth));
             newY = Math.max(0, Math.min(newY, window.innerHeight - panelEl.offsetHeight));
-            panelEl.style.left  = newX + 'px';
-            panelEl.style.top   = newY + 'px';
+            panelEl.style.left = newX + 'px';
+            panelEl.style.top = newY + 'px';
             panelEl.style.right = 'auto';
         }
     }
@@ -395,26 +411,26 @@ function _setupDrag(panelEl) {
 
     panelEl.addEventListener('mousedown', (e) => {
         startDrag(e.clientX, e.clientY, e.target);
-    });
-    document.addEventListener('mousemove', (e) => moveDrag(e.clientX, e.clientY));
-    document.addEventListener('mouseup',   endDrag);
+    }, { signal });
+    document.addEventListener('mousemove', (e) => moveDrag(e.clientX, e.clientY), { signal });
+    document.addEventListener('mouseup', endDrag, { signal });
 
     panelEl.addEventListener('touchstart', (e) => {
         const t = e.touches[0];
         startDrag(t.clientX, t.clientY, e.target);
-    }, { passive: true });
+    }, { passive: true, signal });
 
     document.addEventListener('touchmove', (e) => {
         if (!isMouseDown) return;
         const t = e.touches[0];
         moveDrag(t.clientX, t.clientY);
         if (isDragging) e.preventDefault();
-    }, { passive: false });
+    }, { passive: false, signal });
 
-    document.addEventListener('touchend', endDrag);
+    document.addEventListener('touchend', endDrag, { signal });
 }
 
-// ── UI state helpers ───────────────────────────────────────────────────────────
+// ── UI state helpers ──────────────────────────────────────────────────────────
 
 export function resetDownloadBtn() {
     const spinner = document.getElementById('dl-active-spinner');
@@ -427,10 +443,10 @@ export function resetDownloadBtn() {
     }
 }
 
-let lastBroadcastUrl = undefined;
-let lastBroadcastVideo = undefined;
-let lastBroadcastAwemeId = undefined;
-let lastBroadcastRecording = undefined;
+let lastBroadcastUrl;
+let lastBroadcastVideo;
+let lastBroadcastAwemeId;
+let lastBroadcastRecording;
 
 export function notifyStatusChange(force = false) {
     const hasVideo = !!state.currentVideo;
@@ -438,11 +454,13 @@ export function notifyStatusChange(force = false) {
     const awemeId = state.currentAwemeId || null;
     const isRecording = !!state.isRecording;
 
-    if (!force &&
+    if (
+        !force &&
         url === lastBroadcastUrl &&
         hasVideo === lastBroadcastVideo &&
         awemeId === lastBroadcastAwemeId &&
-        isRecording === lastBroadcastRecording) {
+        isRecording === lastBroadcastRecording
+    ) {
         return;
     }
 
@@ -457,34 +475,34 @@ export function notifyStatusChange(force = false) {
         if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
             chrome.runtime.sendMessage({ action: 'videoStatusChanged', ...payload }).catch(() => {});
         }
-    } catch (e) {}
+    } catch (e) { /* ignore */ }
 
     try {
         if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
             chrome.storage.local.set({ activeVideoState: { ...payload, timestamp: Date.now() } });
         }
-    } catch (e) {}
+    } catch (e) { /* ignore */ }
 }
 
 export function updateUI() {
     if (state.isDownloading) {
-        refs.downloadBtn.disabled      = true;
+        refs.downloadBtn.disabled = true;
         refs.downloadBtn.style.opacity = '0.8';
-        refs.downloadBtn.style.cursor  = 'not-allowed';
+        refs.downloadBtn.style.cursor = 'not-allowed';
         const btnText = document.getElementById('dl-btn-text');
         if (btnText) btnText.textContent = 'Downloading...';
 
         if (refs.downloadBtn && btnText && !document.getElementById('dl-active-spinner')) {
             const spinner = document.createElement('span');
             spinner.className = 'dl-spinner';
-            spinner.id        = 'dl-active-spinner';
+            spinner.id = 'dl-active-spinner';
             refs.downloadBtn.insertBefore(spinner, btnText);
         }
 
         if (refs.compactBtn) {
-            refs.compactBtn.disabled      = true;
+            refs.compactBtn.disabled = true;
             refs.compactBtn.style.opacity = '0.9';
-            refs.compactBtn.style.cursor  = 'not-allowed';
+            refs.compactBtn.style.cursor = 'not-allowed';
             refs.compactBtn.classList.add('downloading');
         }
 
@@ -502,49 +520,57 @@ export function updateUI() {
     refs.panel.classList.remove('dl-panel-animating');
 
     if (!state.currentVideo) {
-        refs.statusEl.textContent   = 'Scanning...';
-        refs.statusEl.style.color   = '#675FA5';
+        refs.statusEl.textContent = 'Scanning...';
+        refs.statusEl.style.color = '#675FA5';
+        refs.urlDisplay.classList.remove('dl-text-animate');
         refs.urlDisplay.textContent = 'No video detected';
-        
+
         refs.downloadBtn.style.opacity = '0.5';
-        refs.downloadBtn.style.cursor  = 'not-allowed';
-        refs.downloadBtn.disabled      = true;
+        refs.downloadBtn.style.cursor = 'not-allowed';
+        refs.downloadBtn.disabled = true;
 
         if (refs.compactBtn) {
             refs.compactBtn.style.opacity = '0.5';
-            refs.compactBtn.style.cursor  = 'not-allowed';
-            refs.compactBtn.disabled      = true;
+            refs.compactBtn.style.cursor = 'not-allowed';
+            refs.compactBtn.disabled = true;
         }
 
-        refs.captureBtn.style.opacity  = '0.5';
-        refs.captureBtn.style.cursor   = 'not-allowed';
-        refs.captureBtn.disabled       = true;
+        refs.captureBtn.style.opacity = '0.5';
+        refs.captureBtn.style.cursor = 'not-allowed';
+        refs.captureBtn.disabled = true;
         notifyStatusChange();
         return;
     }
 
     const isBlob = state.currentVideo.src?.startsWith('blob:');
+    if (!isBlob && state.blobTimeout) {
+        clearTimeout(state.blobTimeout);
+        state.blobTimeout = null;
+    }
 
     if (state.currentUrl && !state.currentUrl.startsWith('blob:')) {
         refs.statusEl.classList.remove('scanning');
-        refs.statusEl.textContent   = 'URL found!';
-        refs.statusEl.style.color   = '#675FA5';
-        if (!isCopyingFeedback) refs.urlDisplay.textContent = state.currentUrl;
+        refs.statusEl.textContent = 'URL found!';
+        refs.statusEl.style.color = '#675FA5';
+        if (!isCopyingFeedback) {
+            refs.urlDisplay.classList.remove('dl-text-animate');
+            refs.urlDisplay.textContent = state.currentUrl;
+        }
 
         refs.downloadBtn.style.opacity = '1';
-        refs.downloadBtn.style.cursor  = 'pointer';
-        refs.downloadBtn.disabled      = false;
+        refs.downloadBtn.style.cursor = 'pointer';
+        refs.downloadBtn.disabled = false;
 
         if (refs.compactBtn) {
             refs.compactBtn.style.opacity = '1';
-            refs.compactBtn.style.cursor  = 'pointer';
-            refs.compactBtn.disabled      = false;
+            refs.compactBtn.style.cursor = 'pointer';
+            refs.compactBtn.disabled = false;
             refs.compactBtn.classList.remove('downloading');
         }
 
-        refs.captureBtn.style.opacity  = '0.5';
-        refs.captureBtn.style.cursor   = 'not-allowed';
-        refs.captureBtn.disabled       = true;
+        refs.captureBtn.style.opacity = '0.5';
+        refs.captureBtn.style.cursor = 'not-allowed';
+        refs.captureBtn.disabled = true;
 
         if (state.currentUrl !== lastAutoCopiedUrl) {
             chrome.storage.local.get(['autoCopy'], (res) => {
@@ -559,46 +585,63 @@ export function updateUI() {
             lastFlashedUrl = state.currentUrl;
             _flashTitle();
         }
-
     } else if (isBlob) {
         refs.statusEl.classList.remove('scanning');
-        refs.statusEl.textContent   = 'Stream, Record it!';
-        refs.statusEl.style.color   = '#675FA5';
-        if (!isCopyingFeedback) refs.urlDisplay.textContent = state.currentVideo.src || '';
+        refs.statusEl.textContent = 'Stream, Record it!';
+        refs.statusEl.style.color = '#675FA5';
+        if (!isCopyingFeedback) {
+            if (state.blobMessageShown) {
+                refs.urlDisplay.textContent = 'Douyin have chnage the CDN url Wait for devloper updates';
+            } else {
+                refs.urlDisplay.classList.remove('dl-text-animate');
+                refs.urlDisplay.textContent = state.currentVideo.src || '';
+                if (!state.blobTimeout) {
+                    state.blobTimeout = setTimeout(() => {
+                        if (refs.urlDisplay) {
+                            refs.urlDisplay.classList.add('dl-text-animate');
+                            refs.urlDisplay.textContent = 'Douyin have chnage the CDN url Wait for devloper updates';
+                        }
+                        state.blobTimeout = null;
+                        state.blobMessageShown = true;
+                    }, 2000);
+                }
+            }
+        }
 
         refs.downloadBtn.style.opacity = '0.5';
-        refs.downloadBtn.style.cursor  = 'not-allowed';
-        refs.downloadBtn.disabled      = true;
+        refs.downloadBtn.style.cursor = 'not-allowed';
+        refs.downloadBtn.disabled = true;
 
         if (refs.compactBtn) {
             refs.compactBtn.style.opacity = '0.5';
-            refs.compactBtn.style.cursor  = 'not-allowed';
-            refs.compactBtn.disabled      = true;
+            refs.compactBtn.style.cursor = 'not-allowed';
+            refs.compactBtn.disabled = true;
         }
 
-        refs.captureBtn.style.opacity  = '1';
-        refs.captureBtn.style.cursor   = 'pointer';
-        refs.captureBtn.disabled       = false;
-
+        refs.captureBtn.style.opacity = '1';
+        refs.captureBtn.style.cursor = 'pointer';
+        refs.captureBtn.disabled = false;
     } else {
-        refs.statusEl.textContent   = 'Scanning...';
-        refs.statusEl.style.color   = '#675FA5';
+        refs.statusEl.textContent = 'Scanning...';
+        refs.statusEl.style.color = '#675FA5';
+        refs.urlDisplay.classList.remove('dl-text-animate');
         refs.urlDisplay.textContent = 'Checking network requests...';
 
         refs.downloadBtn.style.opacity = '0.5';
-        refs.downloadBtn.style.cursor  = 'not-allowed';
-        refs.downloadBtn.disabled      = true;
+        refs.downloadBtn.style.cursor = 'not-allowed';
+        refs.downloadBtn.disabled = true;
 
         if (refs.compactBtn) {
             refs.compactBtn.style.opacity = '0.5';
-            refs.compactBtn.style.cursor  = 'not-allowed';
-            refs.compactBtn.disabled      = true;
+            refs.compactBtn.style.cursor = 'not-allowed';
+            refs.compactBtn.disabled = true;
         }
 
-        refs.captureBtn.style.opacity  = '0.5';
-        refs.captureBtn.style.cursor   = 'not-allowed';
-        refs.captureBtn.disabled       = true;
+        refs.captureBtn.style.opacity = '0.5';
+        refs.captureBtn.style.cursor = 'not-allowed';
+        refs.captureBtn.disabled = true;
     }
+
     notifyStatusChange();
 }
 
@@ -606,10 +649,9 @@ export function updateUI() {
 
 export function getFormattedTimestamp() {
     const now = new Date();
-    const dd  = String(now.getDate()).padStart(2, '0');
-    const mm  = String(now.getMonth() + 1).padStart(2, '0');
+    const dd = String(now.getDate()).padStart(2, '0');
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
     const min = String(now.getMinutes()).padStart(2, '0');
     const sec = String(now.getSeconds()).padStart(2, '0');
     return `DV-${dd}-${mm}-${min}-${sec}`;
 }
-
