@@ -48,6 +48,6 @@ node tests/unit_tests.js       # Run automated Node unit tests
 
 ## License
 
-This project is licensed under the MIT License.
+All Rights Reserved. Copyright (c) 2026 Ravi Ranjan Sharma ([codebysnorlax@gmail.com](mailto:codebysnorlax@gmail.com)).
 
-See the LICENSE file for the full text.
+See [LICENSE](LICENSE) for full terms. Bundled Poppins fonts in `assets/fonts/Poppins/` are licensed separately under the SIL Open Font License 1.1 (`OFL-1.1`); see [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES) and [assets/fonts/Poppins/OFL.txt](assets/fonts/Poppins/OFL.txt).

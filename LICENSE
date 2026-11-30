@@ -1,4 +1,4 @@
-Copyright (c) 2026 Ravi Ranjan Sharma
+Copyright (c) 2026 Ravi Ranjan Sharma (codebysnorlax@gmail.com)
 
 All Rights Reserved.
 
@@ -6,8 +6,10 @@ This software and its source code are the exclusive property of the copyright ho
 
 No person or organization may use, copy, modify, merge, publish, distribute, sublicense, sell, reverse engineer, or create derivative works from this software, in whole or in part, without prior written permission from the copyright holder.
 
-Permission to install and use the compiled browser extension is granted only through officially distributed versions authorized by the copyright holder.
+Permission to install and use the compiled browser extension is granted only through officially distributed versions authorized by the copyright holder (including Mozilla Add-ons: https://addons.mozilla.org/en-US/firefox/addon/douyin-videos-downloader/).
 
 Unauthorized redistribution, modification, or commercial use of this software or its source code is strictly prohibited.
+
+Third-party assets bundled with this extension (such as the Poppins font family in `assets/fonts/Poppins/`) remain subject to their own respective licenses as documented in `THIRD_PARTY_LICENSES`.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

@@ -1,0 +1,11 @@
+Third-Party Licenses and Notices
+================================
+
+This extension bundles the following third-party component, which remains
+licensed under its own terms and is not covered by the project's
+All Rights Reserved license:
+
+1. Poppins Font Family (`assets/fonts/Poppins/*.ttf`)
+   - Copyright: Copyright 2020 The Poppins Project Authors (https://github.com/itfoundry/Poppins)
+   - License: SIL Open Font License, Version 1.1 (`OFL-1.1`)
+   - Full License Text: `assets/fonts/Poppins/OFL.txt`
