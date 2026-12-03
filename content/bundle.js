@@ -54,6 +54,90 @@
       blobTimeout: null,
   };
 
+  // content/url-utils.js
+  /**
+   * content/url-utils.js — Pure URL normalization and CDN stream heuristics.
+   *
+   * Leaf module with zero imports so both network.js and extractor.js can share
+   * URL sanitization without creating circular dependencies.
+   */
+
+  /**
+   * Normalize a raw URL string from Douyin's JSON or Performance Timeline data
+   * into a plain http/https URL, stripping `&range=` chunk constraints.
+   *
+   * @param {*} raw
+   * @returns {string|null}
+   */
+  function cleanVideoUrl(raw) {
+      if (!raw || typeof raw !== 'string') return null;
+      let url = raw;
+
+      if (url.startsWith('https%3A') || url.startsWith('http%3A')) {
+          try {
+              url = decodeURIComponent(url);
+          } catch (e) { /* leave as-is */ }
+      }
+
+      url = url.replace(/\\/g, '');
+      url = url.split('&range=')[0];
+
+      if (url.startsWith('//')) url = 'https:' + url;
+      if (!url.startsWith('http')) return null;
+
+      return url;
+  }
+
+  /**
+   * Return true only for URLs that look like a Douyin video stream CDN link.
+   *
+   * @param {string} url
+   * @returns {boolean}
+   */
+  function looksLikeVideoUrl(url) {
+      if (!url) return false;
+      const lc = url.toLowerCase();
+
+      if (/\.(png|jpe?g|webp|gif|svg|ico|css|js)(\?|$)/i.test(url)) return false;
+      if (lc.includes('/avatar/') || lc.includes('/cover/') || lc.includes('/img/')) return false;
+      if (
+          lc.includes('mime_type=audio') ||
+          lc.includes('mime=audio') ||
+          lc.includes('/audio/') ||
+          /\.(m4a|aac|mp3|ogg|wav|m3u8|ts|flv)(\?|$)/i.test(url)
+      ) {
+          return false;
+      }
+
+      return (
+          lc.includes('douyinvod.com')   ||
+          lc.includes('amemv.com')       ||
+          lc.includes('ixigua.com')      ||
+          lc.includes('toutiao50.com')   ||
+          lc.includes('pstatp.com')      ||
+          lc.includes('.mp4')            ||
+          lc.includes('mime_type=video') ||
+          lc.includes('mime=video')
+      );
+  }
+
+  /**
+   * Return true when the current page or video element represents a livestream.
+   *
+   * @param {HTMLVideoElement|null} videoEl
+   * @param {Location|null}         [loc]
+   * @returns {boolean}
+   */
+  function isLiveVideo(videoEl, loc = typeof location !== 'undefined' ? location : null) {
+      if (loc && (loc.hostname === 'live.douyin.com' || (loc.pathname && loc.pathname.startsWith('/live')))) {
+          return true;
+      }
+      if (videoEl && (videoEl.srcObject != null || videoEl.duration === Infinity)) {
+          return true;
+      }
+      return false;
+  }
+
   // content/ui.js
   /**
    * content/ui.js — Panel DOM creation, drag, URL-copy, mode toggling, and UI state updates.
@@ -563,6 +647,37 @@
           return;
       }
 
+      if (state.isRecording) {
+          refs.downloadBtn.disabled = true;
+          refs.downloadBtn.style.opacity = '0.5';
+          refs.downloadBtn.style.cursor = 'not-allowed';
+
+          if (refs.compactBtn) {
+              refs.compactBtn.disabled = true;
+              refs.compactBtn.style.opacity = '0.5';
+              refs.compactBtn.style.cursor = 'not-allowed';
+          }
+
+          if (refs.captureBtn) {
+              refs.captureBtn.disabled = false;
+              refs.captureBtn.style.opacity = '1';
+              refs.captureBtn.style.cursor = 'pointer';
+              refs.captureBtn.textContent = 'Stop Recording';
+              refs.captureBtn.style.backgroundColor = '#8c2d2d';
+              refs.captureBtn.style.color = '#ffffff';
+          }
+
+          if (state.uiMode !== 'compact') {
+              refs.panel.classList.add('dl-panel-animating');
+          } else {
+              refs.panel.classList.remove('dl-panel-animating');
+          }
+
+          refs.statusEl.textContent = 'Recording...';
+          refs.statusEl.style.color = '#ff6b6b';
+          return;
+      }
+
       resetDownloadBtn();
       refs.panel.classList.remove('dl-panel-animating');
 
@@ -589,8 +704,11 @@
           return;
       }
 
-      const isBlob = state.currentVideo.src?.startsWith('blob:');
-      if (!isBlob && state.blobTimeout) {
+      const isStreamOnly =
+          isLiveVideo(state.currentVideo) ||
+          Boolean(state.currentVideo.src?.startsWith('blob:')) ||
+          Boolean(state.currentVideo.currentSrc?.startsWith('blob:'));
+      if (!isStreamOnly && state.blobTimeout) {
           clearTimeout(state.blobTimeout);
           state.blobTimeout = null;
       }
@@ -632,7 +750,7 @@
               lastFlashedUrl = state.currentUrl;
               _flashTitle();
           }
-      } else if (isBlob) {
+      } else if (isStreamOnly) {
           refs.statusEl.classList.remove('scanning');
           refs.statusEl.textContent = 'Stream, Record it!';
           refs.statusEl.style.color = '#675FA5';
@@ -641,7 +759,7 @@
                   refs.urlDisplay.textContent = 'Douyin have chnage the CDN url Wait for devloper updates';
               } else {
                   refs.urlDisplay.classList.remove('dl-text-animate');
-                  refs.urlDisplay.textContent = state.currentVideo.src || '';
+                  refs.urlDisplay.textContent = state.currentVideo.src || state.currentVideo.currentSrc || 'Live stream';
                   if (!state.blobTimeout) {
                       state.blobTimeout = setTimeout(() => {
                           if (refs.urlDisplay) {
@@ -693,73 +811,15 @@
   }
 
   // ── Utility ───────────────────────────────────────────────────────────────────
-  function getFormattedTimestamp() {
+  function getFormattedTimestamp(prefix = 'Douyin') {
       const now = new Date();
-      const dd = String(now.getDate()).padStart(2, '0');
+      const yyyy = String(now.getFullYear());
       const mm = String(now.getMonth() + 1).padStart(2, '0');
+      const dd = String(now.getDate()).padStart(2, '0');
+      const hh = String(now.getHours()).padStart(2, '0');
       const min = String(now.getMinutes()).padStart(2, '0');
       const sec = String(now.getSeconds()).padStart(2, '0');
-      return `DV-${dd}-${mm}-${min}-${sec}`;
-  }
-
-  // content/url-utils.js
-  /**
-   * content/url-utils.js — Pure URL normalization and CDN stream heuristics.
-   *
-   * Leaf module with zero imports so both network.js and extractor.js can share
-   * URL sanitization without creating circular dependencies.
-   */
-
-  /**
-   * Normalize a raw URL string from Douyin's JSON or Performance Timeline data
-   * into a plain http/https URL, stripping `&range=` chunk constraints.
-   *
-   * @param {*} raw
-   * @returns {string|null}
-   */
-  function cleanVideoUrl(raw) {
-      if (!raw || typeof raw !== 'string') return null;
-      let url = raw;
-
-      if (url.startsWith('https%3A') || url.startsWith('http%3A')) {
-          try {
-              url = decodeURIComponent(url);
-          } catch (e) { /* leave as-is */ }
-      }
-
-      url = url.replace(/\\/g, '');
-      url = url.split('&range=')[0];
-
-      if (url.startsWith('//')) url = 'https:' + url;
-      if (!url.startsWith('http')) return null;
-
-      return url;
-  }
-
-  /**
-   * Return true only for URLs that look like a Douyin video stream CDN link.
-   *
-   * @param {string} url
-   * @returns {boolean}
-   */
-  function looksLikeVideoUrl(url) {
-      if (!url) return false;
-      const lc = url.toLowerCase();
-
-      if (/\.(png|jpe?g|webp|gif|svg|ico|css|js)(\?|$)/i.test(url)) return false;
-      if (lc.includes('/avatar/') || lc.includes('/cover/') || lc.includes('/img/')) return false;
-
-      return (
-          lc.includes('douyinvod.com')   ||
-          lc.includes('amemv.com')       ||
-          lc.includes('ixigua.com')      ||
-          lc.includes('toutiao50.com')   ||
-          lc.includes('pstatp.com')      ||
-          lc.includes('.mp4')            ||
-          lc.includes('.m3u8')           ||
-          lc.includes('mime_type=video') ||
-          lc.includes('mime=video')
-      );
+      return `${prefix}_${yyyy}-${mm}-${dd}_${hh}-${min}-${sec}`;
   }
 
   // content/network.js
@@ -1349,7 +1409,9 @@
               resetBlobFallbackState();
           }
 
-          if (!state.currentUrl) {
+          if (isLiveVideo(bestVideo)) {
+              state.currentUrl = null;
+          } else if (!state.currentUrl) {
               state.currentUrl = resolveUrlForVideo(awemeId);
           }
           updateUI();
@@ -1588,7 +1650,8 @@
           return;
       }
 
-      if (typeof state.currentVideo.captureStream !== 'function') {
+      const captureFn = state.currentVideo.captureStream || state.currentVideo.mozCaptureStream;
+      if (typeof captureFn !== 'function') {
           refs.statusEl.textContent = 'Record not supported on Android';
           refs.statusEl.style.color = '#ff6b6b';
           return;
@@ -1601,6 +1664,21 @@
           return;
       }
 
+      let stopTimer = null;
+
+      const resetCaptureState = () => {
+          if (stopTimer) {
+              clearTimeout(stopTimer);
+              stopTimer = null;
+          }
+          state.isRecording = false;
+          state.activeMediaRecorder = null;
+          refs.panel.classList.remove('dl-panel-animating');
+          refs.captureBtn.textContent = 'Record current video';
+          refs.captureBtn.style.backgroundColor = '#313135';
+          refs.captureBtn.style.color = '#CACACA';
+      };
+
       state.isRecording = true;
       notifyStatusChange();
       refs.statusEl.textContent = 'Recording...';
@@ -1608,10 +1686,20 @@
       refs.captureBtn.textContent = 'Stop Recording';
       refs.captureBtn.style.backgroundColor = '#8c2d2d';
       refs.captureBtn.style.color = '#ffffff';
-      refs.panel.classList.add('dl-panel-animating');
+      if (state.uiMode !== 'compact') {
+          refs.panel.classList.add('dl-panel-animating');
+      }
 
       try {
-          const stream = state.currentVideo.captureStream();
+          const stream = captureFn.call(state.currentVideo);
+          if (!stream || typeof stream.getTracks !== 'function' || stream.getTracks().length === 0) {
+              resetCaptureState();
+              refs.statusEl.textContent = 'Stream protected / no tracks';
+              refs.statusEl.style.color = '#ff6b6b';
+              notifyStatusChange();
+              return;
+          }
+
           const mediaRecorder = new MediaRecorder(stream);
           state.activeMediaRecorder = mediaRecorder;
           const chunks = [];
@@ -1621,46 +1709,51 @@
           };
 
           mediaRecorder.onstop = () => {
+              if (chunks.length === 0) {
+                  resetCaptureState();
+                  refs.statusEl.textContent = 'No video data captured';
+                  refs.statusEl.style.color = '#ff6b6b';
+                  notifyStatusChange();
+                  return;
+              }
+
               const blob = new Blob(chunks, { type: 'video/webm' });
               const url = URL.createObjectURL(blob);
               const a = document.createElement('a');
               a.href = url;
-              a.download = state.currentAwemeId
-                  ? `Douyin_${state.currentAwemeId}.webm`
-                  : `${getFormattedTimestamp()}.webm`;
+              a.download = isLiveVideo(state.currentVideo)
+                  ? `${getFormattedTimestamp('DouyinLive')}.webm`
+                  : (state.currentAwemeId
+                      ? `Douyin_${state.currentAwemeId}.webm`
+                      : `${getFormattedTimestamp()}.webm`);
+              document.body.appendChild(a);
               a.click();
+              document.body.removeChild(a);
               setTimeout(() => URL.revokeObjectURL(url), 5000);
               recordDownloadCount();
 
-              state.isRecording = false;
-              state.activeMediaRecorder = null;
-              refs.panel.classList.remove('dl-panel-animating');
+              resetCaptureState();
               refs.statusEl.textContent = 'Recording saved!';
               refs.statusEl.style.color = '#675FA5';
-              refs.captureBtn.textContent = 'Record current video';
-              refs.captureBtn.style.backgroundColor = '#313135';
-              refs.captureBtn.style.color = '#CACACA';
               notifyStatusChange();
           };
 
           mediaRecorder.start(1000);
 
-          const duration = (state.currentVideo.duration - state.currentVideo.currentTime) * 1000;
-          const maxTime = Math.min(duration || 30000, 60000);
-          setTimeout(() => {
+          const duration = state.currentVideo.duration;
+          const remaining = (duration - state.currentVideo.currentTime) * 1000;
+          const maxTime = (Number.isFinite(duration) && remaining > 1000)
+              ? Math.min(remaining, 60000)
+              : 300000;
+          stopTimer = setTimeout(() => {
               if (mediaRecorder.state !== 'inactive') mediaRecorder.stop();
           }, maxTime);
 
           if (state.currentVideo.paused) state.currentVideo.play();
       } catch (err) {
-          state.isRecording = false;
-          state.activeMediaRecorder = null;
-          refs.panel.classList.remove('dl-panel-animating');
+          resetCaptureState();
           refs.statusEl.textContent = 'Recording failed';
           refs.statusEl.style.color = '#ff6b6b';
-          refs.captureBtn.textContent = 'Record current video';
-          refs.captureBtn.style.backgroundColor = '#313135';
-          refs.captureBtn.style.color = '#CACACA';
           notifyStatusChange();
           console.error('Capture error:', err);
       }

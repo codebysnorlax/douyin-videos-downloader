@@ -5,6 +5,7 @@
  */
 
 import { state } from './state.js';
+import { isLiveVideo } from './url-utils.js';
 
 // ── SVG icon builders (createElementNS — no innerHTML, AMO-safe) ──────────────
 
@@ -516,6 +517,37 @@ export function updateUI() {
         return;
     }
 
+    if (state.isRecording) {
+        refs.downloadBtn.disabled = true;
+        refs.downloadBtn.style.opacity = '0.5';
+        refs.downloadBtn.style.cursor = 'not-allowed';
+
+        if (refs.compactBtn) {
+            refs.compactBtn.disabled = true;
+            refs.compactBtn.style.opacity = '0.5';
+            refs.compactBtn.style.cursor = 'not-allowed';
+        }
+
+        if (refs.captureBtn) {
+            refs.captureBtn.disabled = false;
+            refs.captureBtn.style.opacity = '1';
+            refs.captureBtn.style.cursor = 'pointer';
+            refs.captureBtn.textContent = 'Stop Recording';
+            refs.captureBtn.style.backgroundColor = '#8c2d2d';
+            refs.captureBtn.style.color = '#ffffff';
+        }
+
+        if (state.uiMode !== 'compact') {
+            refs.panel.classList.add('dl-panel-animating');
+        } else {
+            refs.panel.classList.remove('dl-panel-animating');
+        }
+
+        refs.statusEl.textContent = 'Recording...';
+        refs.statusEl.style.color = '#ff6b6b';
+        return;
+    }
+
     resetDownloadBtn();
     refs.panel.classList.remove('dl-panel-animating');
 
@@ -542,8 +574,11 @@ export function updateUI() {
         return;
     }
 
-    const isBlob = state.currentVideo.src?.startsWith('blob:');
-    if (!isBlob && state.blobTimeout) {
+    const isStreamOnly =
+        isLiveVideo(state.currentVideo) ||
+        Boolean(state.currentVideo.src?.startsWith('blob:')) ||
+        Boolean(state.currentVideo.currentSrc?.startsWith('blob:'));
+    if (!isStreamOnly && state.blobTimeout) {
         clearTimeout(state.blobTimeout);
         state.blobTimeout = null;
     }
@@ -585,7 +620,7 @@ export function updateUI() {
             lastFlashedUrl = state.currentUrl;
             _flashTitle();
         }
-    } else if (isBlob) {
+    } else if (isStreamOnly) {
         refs.statusEl.classList.remove('scanning');
         refs.statusEl.textContent = 'Stream, Record it!';
         refs.statusEl.style.color = '#675FA5';
@@ -594,7 +629,7 @@ export function updateUI() {
                 refs.urlDisplay.textContent = 'Douyin have chnage the CDN url Wait for devloper updates';
             } else {
                 refs.urlDisplay.classList.remove('dl-text-animate');
-                refs.urlDisplay.textContent = state.currentVideo.src || '';
+                refs.urlDisplay.textContent = state.currentVideo.src || state.currentVideo.currentSrc || 'Live stream';
                 if (!state.blobTimeout) {
                     state.blobTimeout = setTimeout(() => {
                         if (refs.urlDisplay) {
@@ -647,11 +682,13 @@ export function updateUI() {
 
 // ── Utility ───────────────────────────────────────────────────────────────────
 
-export function getFormattedTimestamp() {
+export function getFormattedTimestamp(prefix = 'Douyin') {
     const now = new Date();
-    const dd = String(now.getDate()).padStart(2, '0');
+    const yyyy = String(now.getFullYear());
     const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const dd = String(now.getDate()).padStart(2, '0');
+    const hh = String(now.getHours()).padStart(2, '0');
     const min = String(now.getMinutes()).padStart(2, '0');
     const sec = String(now.getSeconds()).padStart(2, '0');
-    return `DV-${dd}-${mm}-${min}-${sec}`;
+    return `${prefix}_${yyyy}-${mm}-${dd}_${hh}-${min}-${sec}`;
 }

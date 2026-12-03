@@ -5,6 +5,7 @@
 import { state } from './state.js';
 import { refs, updateUI } from './ui.js';
 import { videoUrlMap, capturedUrls, collectPerformanceUrls } from './network.js';
+import { isLiveVideo } from './url-utils.js';
 import {
     getAwemeIdFromVideoElement,
     getVideoUrlFromPageData,
@@ -188,7 +189,9 @@ export function trackVideo() {
             resetBlobFallbackState();
         }
 
-        if (!state.currentUrl) {
+        if (isLiveVideo(bestVideo)) {
+            state.currentUrl = null;
+        } else if (!state.currentUrl) {
             state.currentUrl = resolveUrlForVideo(awemeId);
         }
         updateUI();

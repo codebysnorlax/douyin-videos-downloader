@@ -43,6 +43,14 @@ export function looksLikeVideoUrl(url) {
 
     if (/\.(png|jpe?g|webp|gif|svg|ico|css|js)(\?|$)/i.test(url)) return false;
     if (lc.includes('/avatar/') || lc.includes('/cover/') || lc.includes('/img/')) return false;
+    if (
+        lc.includes('mime_type=audio') ||
+        lc.includes('mime=audio') ||
+        lc.includes('/audio/') ||
+        /\.(m4a|aac|mp3|ogg|wav|m3u8|ts|flv)(\?|$)/i.test(url)
+    ) {
+        return false;
+    }
 
     return (
         lc.includes('douyinvod.com')   ||
@@ -51,8 +59,24 @@ export function looksLikeVideoUrl(url) {
         lc.includes('toutiao50.com')   ||
         lc.includes('pstatp.com')      ||
         lc.includes('.mp4')            ||
-        lc.includes('.m3u8')           ||
         lc.includes('mime_type=video') ||
         lc.includes('mime=video')
     );
+}
+
+/**
+ * Return true when the current page or video element represents a livestream.
+ *
+ * @param {HTMLVideoElement|null} videoEl
+ * @param {Location|null}         [loc]
+ * @returns {boolean}
+ */
+export function isLiveVideo(videoEl, loc = typeof location !== 'undefined' ? location : null) {
+    if (loc && (loc.hostname === 'live.douyin.com' || (loc.pathname && loc.pathname.startsWith('/live')))) {
+        return true;
+    }
+    if (videoEl && (videoEl.srcObject != null || videoEl.duration === Infinity)) {
+        return true;
+    }
+    return false;
 }

@@ -1,6 +1,17 @@
 # Changelog
 
 <details open>
+<summary><h2>[1.5.3] - 2026-12-03</h2></summary>
+
+### Fixed & Improved
+
+- **Livestream Detection & Audio Filtering**: Rejected audio-only (`mime_type=audio`, `mime=audio`, `/audio/`, `.m4a`, `.aac`, `.mp3`, `.ogg`, `.wav`) and playlist/segment (`.m3u8`, `.ts`, `.flv`) URLs in `looksLikeVideoUrl()`, added `isLiveVideo()`, and bypassed `resolveUrlForVideo()` on livestreams so Record mode stays active.
+- **Recording UI Guard & Timestamps**: Added an early `state.isRecording` guard in `updateUI()` so live chat DOM mutations never clobber `"Recording..."` state, and updated fallback timestamps to `Douyin_YYYY-MM-DD_HH-MM-SS` / `DouyinLive_YYYY-MM-DD_HH-MM-SS`.
+- **Firefox Livestream Recording**: Added `mozCaptureStream` fallback, 0-track and empty-chunk guards, a `300000`ms (5-minute) auto-stop ceiling for livestreams, and DOM-attached `<a>` WebM download triggering.
+
+</details>
+
+<details>
 <summary><h2>[1.5.2] - 2026-11-29</h2></summary>
 
 ### Changed & Optimized

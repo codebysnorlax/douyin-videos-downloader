@@ -221,14 +221,16 @@ function loadModule(relPath, mocks = {}) {
             Blob: class Blob { constructor(c, o) { this.c = c; this.o = o; } },
             URL: { createObjectURL: () => 'blob:mock', revokeObjectURL: () => {} },
             MediaRecorder: MockMediaRecorder,
+            isLiveVideo: () => false,
             document: {
+                body: { appendChild: () => {}, removeChild: () => {} },
                 createElement: () => ({ href: '', download: '', click: () => {} }),
             },
             state: {
                 currentVideo: {
                     captureStream: shouldThrow
                         ? () => { throw new Error('stream blocked'); }
-                        : () => ({}),
+                        : () => ({ getTracks: () => [{ kind: 'video' }] }),
                     duration: 10,
                     currentTime: 0,
                     paused: false,
@@ -245,7 +247,7 @@ function loadModule(relPath, mocks = {}) {
             notifyStatusChange: () => {
                 notifyCalls.push(ctx.state.isRecording);
             },
-            getFormattedTimestamp: () => 'DV-01-01-00-00',
+            getFormattedTimestamp: (prefix = 'Douyin') => `${prefix}_2026-12-03_12-00-00`,
             recordDownloadCount: () => {},
         };
         vm.createContext(ctx);
@@ -257,6 +259,7 @@ function loadModule(relPath, mocks = {}) {
     const ctxOk = createCtx(false);
     ctxOk.captureVideo();
     assert.deepStrictEqual(notifyCalls, [true], 'notifyStatusChange() must be called on recording start');
+    activeRecInstance.ondataavailable({ data: { size: 128 } });
     activeRecInstance.stop();
     assert.deepStrictEqual(notifyCalls, [true, false], 'notifyStatusChange() must be called on recording stop');
 
@@ -266,4 +269,151 @@ function loadModule(relPath, mocks = {}) {
     assert.deepStrictEqual(notifyCalls, [true, false], 'notifyStatusChange() must be called on recording error recovery');
 
     console.log('PASS (f): recorder.js invokes notifyStatusChange() on start/stop/error');
+})();
+
+// ── (g) & (h) looksLikeVideoUrl audio/playlist rejection & isLiveVideo ─────────
+(function testLivestreamUrlFilterAndDetection() {
+    const urlUtils = loadModule('content/url-utils.js');
+
+    // Reject audio-only & non-direct-MP4 livestream URLs
+    const rejectedUrls = [
+        'https://v3-web.douyinvod.com/video/tos/cn/abc/?mime_type=audio_mp4',
+        'https://v3-web.douyinvod.com/video/tos/cn/abc/?mime=audio',
+        'https://v3-web.douyinvod.com/audio/stream.mp4',
+        'https://v3-web.douyinvod.com/stream/track.m4a?foo=1',
+        'https://v3-web.douyinvod.com/stream/track.aac',
+        'https://v3-web.douyinvod.com/stream/track.mp3',
+        'https://v3-web.douyinvod.com/stream/track.ogg',
+        'https://v3-web.douyinvod.com/stream/track.wav',
+        'https://pull-flv-l1.douyinvod.com/stage/stream.m3u8?expire=123',
+        'https://pull-flv-l1.douyinvod.com/stage/seg01.ts',
+        'https://pull-flv-l1.douyinvod.com/stage/stream.flv',
+    ];
+    for (const u of rejectedUrls) {
+        assert.strictEqual(urlUtils.looksLikeVideoUrl(u), false, `Expected looksLikeVideoUrl to reject: ${u}`);
+    }
+
+    // Accept valid Douyin MP4 video URLs
+    const validMp4 = 'https://v3-web.douyinvod.com/video/tos/cn/tos-cn-ve-15/abc/?mime_type=video_mp4&__vid=7687550190370696518';
+    assert.strictEqual(urlUtils.looksLikeVideoUrl(validMp4), true, 'Valid Douyin MP4 URL must pass');
+
+    // isLiveVideo checks
+    assert.strictEqual(
+        urlUtils.isLiveVideo({ duration: 30, srcObject: null }, { hostname: 'live.douyin.com', pathname: '/' }),
+        true,
+        'live.douyin.com must be detected as live'
+    );
+    assert.strictEqual(
+        urlUtils.isLiveVideo({ duration: 30, srcObject: null }, { hostname: 'www.douyin.com', pathname: '/live/12345' }),
+        true,
+        '/live/... path must be detected as live'
+    );
+    assert.strictEqual(
+        urlUtils.isLiveVideo({ duration: Infinity, srcObject: null }, { hostname: 'www.douyin.com', pathname: '/' }),
+        true,
+        'duration === Infinity must be detected as live'
+    );
+    assert.strictEqual(
+        urlUtils.isLiveVideo({ duration: 30, srcObject: {} }, { hostname: 'www.douyin.com', pathname: '/' }),
+        true,
+        'srcObject != null must be detected as live'
+    );
+    assert.strictEqual(
+        urlUtils.isLiveVideo({ duration: 45, srcObject: null }, { hostname: 'www.douyin.com', pathname: '/' }),
+        false,
+        'Normal VOD must not be detected as live'
+    );
+
+    console.log('PASS (g, h): looksLikeVideoUrl rejects audio/m3u8 and isLiveVideo detects livestreams');
+})();
+
+// ── (i) recorder.js mozCaptureStream, live timer ceiling & DouyinLive name ────
+(function testMozCaptureStreamAndLiveRecording() {
+    const urlSrc = stripModuleSyntax(fs.readFileSync(path.join(ROOT, 'content/url-utils.js'), 'utf8'));
+    const uiSrc = stripModuleSyntax(fs.readFileSync(path.join(ROOT, 'content/ui.js'), 'utf8'));
+    const recSrc = stripModuleSyntax(fs.readFileSync(path.join(ROOT, 'content/recorder.js'), 'utf8'));
+
+    function runLiveCapture(videoProps) {
+        let scheduledDelays = [];
+        let downloadedName = null;
+        let activeRec = null;
+
+        class MockMediaRecorder {
+            constructor() {
+                this.state = 'inactive';
+                this.ondataavailable = null;
+                this.onstop = null;
+                activeRec = this;
+            }
+            start() { this.state = 'recording'; }
+            stop() {
+                this.state = 'inactive';
+                if (this.onstop) this.onstop();
+            }
+        }
+
+        const anchor = {
+            href: '',
+            download: '',
+            click: () => { downloadedName = anchor.download; },
+        };
+
+        const ctx = {
+            console: { error: () => {} },
+            setTimeout: (fn, ms) => {
+                scheduledDelays.push(ms);
+                return scheduledDelays.length;
+            },
+            clearTimeout: () => {},
+            Blob: class Blob { constructor(c, o) { this.c = c; this.o = o; } },
+            URL: { createObjectURL: () => 'blob:mock-live', revokeObjectURL: () => {} },
+            MediaRecorder: MockMediaRecorder,
+            document: {
+                body: { appendChild: () => {}, removeChild: () => {} },
+                createElement: () => anchor,
+            },
+            location: { hostname: 'live.douyin.com', pathname: '/123456' },
+            window: { innerWidth: 1280, innerHeight: 720 },
+            Element: class Element {},
+            HTMLDocument: class HTMLDocument {},
+            chrome: undefined,
+            recordDownloadCount: () => {},
+            state: { currentVideo: null, currentAwemeId: null, isRecording: false, activeMediaRecorder: null, uiMode: 'expanded' },
+        };
+        vm.createContext(ctx);
+        vm.runInContext(`${urlSrc}\n${uiSrc}\n${recSrc}\nthis._refs = refs;`, ctx, {
+            filename: 'recorder-live-test.js',
+        });
+
+        ctx.state.currentVideo = {
+            mozCaptureStream: function () {
+                assert.strictEqual(this, ctx.state.currentVideo, 'mozCaptureStream must be bound to currentVideo');
+                return { getTracks: () => [{ kind: 'video' }] };
+            },
+            paused: false,
+            ...videoProps,
+        };
+        ctx._refs.statusEl = { textContent: '', style: {} };
+        ctx._refs.captureBtn = { textContent: '', style: {} };
+        ctx._refs.panel = { classList: { add: () => {}, remove: () => {} } };
+
+        ctx.captureVideo();
+        activeRec.ondataavailable({ data: { size: 512 } });
+        activeRec.stop();
+
+        return { scheduledDelays, downloadedName };
+    }
+
+    const resInf = runLiveCapture({ duration: Infinity, currentTime: 0 });
+    assert.strictEqual(resInf.scheduledDelays[0], 300000, 'Infinity duration must schedule 300000ms auto-stop');
+    assert.match(
+        resInf.downloadedName,
+        /^DouyinLive_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.webm$/,
+        'Live recording filename must match DouyinLive_YYYY-MM-DD_HH-MM-SS.webm'
+    );
+
+    const resMse = runLiveCapture({ duration: 10, currentTime: 25 });
+    assert.strictEqual(resMse.scheduledDelays[0], 300000, 'duration < currentTime must schedule 300000ms instead of negative/0ms');
+
+    console.log('PASS (i): recorder.js supports mozCaptureStream, 300000ms live ceiling, and DouyinLive_YYYY-MM-DD_HH-MM-SS.webm');
 })();
